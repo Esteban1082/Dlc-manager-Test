@@ -752,7 +752,7 @@ window.__guardPassed = undefined; // undefined = en cours, true = OK, false = bl
         <div class="as-name" id="as-name"></div>
         <div class="as-date" id="as-date"></div>
       </div>
-      <button class="as-btn ok" onclick="actVerify()">Vérifié — retiré du rayon</button>
+      <button class="as-btn ok" onclick="actVerify()">Vérifié — reporter de 7 jours</button>
       <button class="as-btn" onclick="actEdit()">Modifier date et infos</button>
       <button class="as-btn" onclick="actDuplicate()">Dupliquer (nouveau lot)</button>
     </div>
@@ -767,7 +767,7 @@ window.__guardPassed = undefined; // undefined = en cours, true = OK, false = bl
 </div>
 
 <div style="position:fixed;bottom:8px;left:12px;font-size:10px;color:var(--muted);font-family:'DM Mono',monospace;z-index:50;letter-spacing:1px;opacity:.4">
-  dlc v5.5 · 13/11/2026 16:00
+  dlc v5.6 · 17/12/2026 12:00
 </div>
 
 <!-- Modal Ajout en lot -->
@@ -1422,23 +1422,27 @@ async function addProduct() {
 }
 let _adding = false;
 
-// ── Vérifié = retire l'article du suivi ──
+// ── Vérifié = l'article reste suivi, sa date avance de 7 jours ──
+// Base : la DLC actuelle, ou aujourd'hui si elle est déjà passée (sinon un article périmé resterait « à retirer »)
+const VERIF_JOURS = 7;
+function dateApresVerif(dlc) {
+  const now = localISO(), base = dlc && dlc > now ? dlc : now;
+  const d = new Date(base + 'T12:00:00'); d.setDate(d.getDate() + VERIF_JOURS);
+  return localISO(d);
+}
 async function verifyProduct(id) {
   const p = products.find(x => x.id === id);
   if (!p) return;
-  products = products.filter(x => x.id !== id);
-  logHisto('retrait', p, p.dlc, null);
-  render();
-  updateNoDlcBadge();
-  if (!p.dbId) { toast(`"${p.name}" vérifié`); return; }
-  showUndo(`« ${p.name} » retiré`);
+  const oldDlc = p.dlc, newDlc = dateApresVerif(oldDlc);
   try {
-    await sbFetch(`/rest/v1/dlc?id=eq.${encodeURIComponent(p.dbId)}`, { method:'PATCH', body: JSON.stringify({ actif:false }) });
-  } catch(e) {
-    // Échec : on remet l'article dans la liste
-    products.push(p);
+    await setProductDate(p, newDlc);
+    const cur = products.find(x => x.id === id); // la liste a pu être rechargée pendant l'enregistrement
+    if (cur) cur.dlc = newDlc;
+    logHisto('date', { ...p, dlc: newDlc }, oldDlc, newDlc);
     render(); updateNoDlcBadge();
-    toast(`Retrait non enregistré : ${e.message}`, true);
+    showUndo(`« ${p.name} » reporté au ${fmtDate(newDlc)}`);
+  } catch(e) {
+    toast(/existe déjà/.test(e.message) ? `« ${p.name} » a déjà un lot au ${fmtDate(newDlc)} : modifie sa date à la main` : `Report non enregistré : ${e.message}`, true);
   }
 }
 
@@ -1544,7 +1548,7 @@ async function deleteFromEdit(btn) {
   try {
     if (p.dbId) {
       const del = await sbFetch(`/rest/v1/dlc?id=eq.${encodeURIComponent(p.dbId)}`, { method:'DELETE' });
-      if (Array.isArray(del) && !del.length) throw new Error('Suppression refusée : seul un responsable peut supprimer. Utilise « Vérifié — retiré du rayon ».');
+      if (Array.isArray(del) && !del.length) throw new Error('Suppression refusée : seul un responsable peut supprimer.');
     }
     products = products.filter(x => x !== p);
     const sp = findBaseProduct(p);
@@ -1688,8 +1692,8 @@ function quickLookup() {
               title="Dupliquer"
               style="padding:6px 10px;min-height:44px;background:transparent;border:1px solid var(--border);border-radius:6px;
                      font-size:13px;color:var(--muted);cursor:pointer">⧉</button>
-            <button onclick="crVerifyFromQuick(${p.id})" aria-label="Marquer vérifié"
-              title="Marquer vérifié"
+            <button onclick="crVerifyFromQuick(${p.id})" aria-label="Vérifié, reporter de 7 jours"
+              title="Vérifié : +7 jours"
               style="padding:6px 10px;min-height:44px;background:transparent;border:1px solid var(--green);border-radius:6px;
                      font-size:13px;color:var(--green);cursor:pointer">✓</button>
           </div>`;
